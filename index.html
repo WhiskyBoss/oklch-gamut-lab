@@ -1,0 +1,166 @@
+<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OKLCH 色域實驗室 OKLCH Gamut Lab</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:#101014;color:#eee;line-height:1.55}
+header{padding:22px 18px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#ffb454}.sub{color:#aaa;max-width:760px}
+main{max-width:1080px;margin:auto;padding:14px;display:grid;gap:14px}@media(min-width:820px){main{grid-template-columns:1fr 1fr}}
+.card{background:#1a1a21;border:1px solid #2c2c38;border-radius:16px;padding:16px}.wide{grid-column:1/-1}
+label{display:flex;justify-content:space-between;font-size:14px;margin:12px 0 4px}input[type=range]{width:100%;accent-color:#ffb454}
+select,input[type=color]{width:100%;padding:9px;border-radius:9px;background:#111;color:#eee;border:1px solid #444}
+button{background:#ffb454;color:#111;border:0;padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer;margin:6px 4px 0 0}
+canvas{width:100%;height:auto;background:#0a0a0d;border-radius:12px;display:block}
+.swatch{height:96px;border-radius:12px;border:1px solid #444;display:flex;align-items:end;padding:10px;font-weight:700;text-shadow:0 1px 4px #000}
+.row{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}.mini{height:64px;border-radius:10px;border:1px solid #444;padding:6px;font-size:12px}
+.mono{font-family:ui-monospace,monospace;font-size:13px;white-space:pre-wrap;word-break:break-all}.ok{color:#7ee787}.bad{color:#ff7b72}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid #333;padding:6px;text-align:left}
+footer{max-width:1080px;margin:auto;padding:10px 18px 34px;color:#888;font-size:13px}.badge{display:inline-block;background:#2a2118;color:#ffb454;padding:2px 9px;border-radius:99px;font-size:12px}
+</style></head><body>
+<header><span class="badge">感知色彩空間 · 自行實作 OKLab 數學</span><h1>OKLCH <span>色域實驗室</span></h1>
+<p class="sub">OKLCH Gamut Lab：在感知均勻的 OKLCH 空間中探索顏色，描繪 sRGB 色域邊界、比較超出色域時的彩度裁切策略，並反解達到目標 WCAG 對比度的明度。</p></header>
+<main>
+<section class="card"><h2>🎛️ 顏色控制</h2>
+<label>明度 L <b id="lv"></b></label><input id="L" type="range" min="0" max="1" step="0.001" value="0.65">
+<label>彩度 C <b id="cv"></b></label><input id="C" type="range" min="0" max="0.4" step="0.001" value="0.18">
+<label>色相 H（度）<b id="hv"></b></label><input id="H" type="range" min="0" max="360" step="0.5" value="45">
+<label>背景色（對比度基準）</label><input id="bg" type="color" value="#101014">
+<label>目標對比度 <b id="tv"></b></label><input id="target" type="range" min="1.5" max="12" step="0.1" value="4.5">
+<button id="solve">反解明度達成目標對比</button><button id="preset">範例：超色域青色</button>
+<div id="info" class="mono" style="margin-top:12px"></div></section>
+<section class="card"><h2>👁️ 預覽與裁切策略</h2><div id="mainSw" class="swatch"></div>
+<p style="color:#aaa;font-size:13px">超出 sRGB 色域時，三種策略的結果（色塊以裁切後 sRGB 顯示）：</p>
+<div class="row"><div><div id="s1" class="mini"></div><small>① 降彩度（保 L/H）</small></div>
+<div><div id="s2" class="mini"></div><small>② 直接夾 RGB 通道</small></div>
+<div><div id="s3" class="mini"></div><small>③ 沿 L 向灰軸投影*</small></div></div>
+<p style="color:#777;font-size:12px">*③ 同時微調 L 至色域邊界上 ΔE(OKLab) 最近點的近似搜尋。</p>
+<div id="contrast" class="mono"></div></section>
+<section class="card wide"><h2>🗺️ L–C 平面：目前色相的 sRGB 色域邊界</h2>
+<canvas id="plane" width="720" height="420"></canvas>
+<p style="color:#aaa;font-size:13px">橫軸彩度 C（0–0.37）、縱軸明度 L（0–1）。彩色區為 sRGB 可顯示範圍，邊界以二分搜尋求每列最大彩度；白圈為目前顏色，叉號表示超出色域。</p></section>
+<section class="card wide"><h2>📐 數學筆記</h2><table>
+<tr><th>步驟</th><th>公式</th></tr>
+<tr><td>sRGB → 線性</td><td class="mono">c_lin = c≤0.04045 ? c/12.92 : ((c+0.055)/1.055)^2.4</td></tr>
+<tr><td>線性 sRGB → LMS → OKLab</td><td class="mono">Ottosson 矩陣 + 立方根非線性（見原始碼）</td></tr>
+<tr><td>OKLab → OKLCH</td><td class="mono">C=√(a²+b²), H=atan2(b,a)</td></tr>
+<tr><td>相對亮度 / 對比</td><td class="mono">Y=0.2126R+0.7152G+0.0722B（線性）；CR=(Y₁+0.05)/(Y₂+0.05)</td></tr>
+<tr><td>色域邊界</td><td class="mono">固定 L,H 對 C 二分搜尋 32 次至線性 RGB∈[0,1]</td></tr></table></section>
+</main><footer>非營利教育用途，教學示意工具。OKLCH 轉換依 Björn Ottosson 公開定義實作；顯示結果受螢幕與瀏覽器色彩管理影響。</footer>
+<script>
+"use strict";
+/* ---- OKLab / OKLCH math (Ottosson) ---- */
+function srgbToLinear(c){return c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4);}
+function linearToSrgb(c){return c<=0.0031308?12.92*c:1.055*Math.pow(Math.max(c,0),1/2.4)-0.055;}
+function linearSrgbToOklab(r,g,b){
+ var l=0.4122214708*r+0.5363325363*g+0.0514459929*b;
+ var m=0.2119034982*r+0.6806995451*g+0.1073969566*b;
+ var s=0.0883024619*r+0.2817188376*g+0.6299787005*b;
+ l=Math.cbrt(l);m=Math.cbrt(m);s=Math.cbrt(s);
+ return {L:0.2104542553*l+0.7936177850*m-0.0040720468*s,
+         a:1.9779984951*l-2.4285922050*m+0.4505937099*s,
+         b:0.0259040371*l+0.7827717662*m-0.8086757660*s};}
+function oklabToLinearSrgb(L,a,b){
+ var l=L+0.3963377774*a+0.2158037573*b;
+ var m=L-0.1055613458*a-0.0638541728*b;
+ var s=L-0.0894841775*a-1.2914855480*b;
+ l=l*l*l;m=m*m*m;s=s*s*s;
+ return {r:+4.0767416621*l-3.3077115913*m+0.2309699292*s,
+         g:-1.2684380046*l+2.6097574011*m-0.3413193965*s,
+         b:-0.0041960863*l-0.7034186147*m+1.7076147010*s};}
+function srgbToOklch(r,g,b){ /* r,g,b in 0..255 */
+ var lab=linearSrgbToOklab(srgbToLinear(r/255),srgbToLinear(g/255),srgbToLinear(b/255));
+ var C=Math.hypot(lab.a,lab.b); var H=Math.atan2(lab.b,lab.a)*180/Math.PI; if(H<0)H+=360;
+ return {L:lab.L,C:C,H:C<1e-9?0:H};}
+function oklchToLinearSrgb(L,C,H){var hr=H*Math.PI/180;return oklabToLinearSrgb(L,C*Math.cos(hr),C*Math.sin(hr));}
+function oklchToSrgb(L,C,H){var lin=oklchToLinearSrgb(L,C,H);
+ return {r:linearToSrgb(lin.r)*255,g:linearToSrgb(lin.g)*255,b:linearToSrgb(lin.b)*255,linear:lin};}
+function inGamut(L,C,H,eps){eps=eps==null?1e-6:eps;var x=oklchToLinearSrgb(L,C,H);
+ return x.r>=-eps&&x.r<=1+eps&&x.g>=-eps&&x.g<=1+eps&&x.b>=-eps&&x.b<=1+eps;}
+function maxChroma(L,H){if(L<=0||L>=1)return 0;var lo=0,hi=0.4;
+ for(var i=0;i<40;i++){var mid=(lo+hi)/2;if(inGamut(L,mid,H,0))lo=mid;else hi=mid;}return lo;}
+function clipChroma(L,C,H){var mc=maxChroma(L,H);return {L:L,C:Math.min(C,mc),H:H,clipped:C>mc};}
+function clipClampRgb(L,C,H){var s=oklchToSrgb(L,C,H);
+ var cl=function(v){return Math.max(0,Math.min(255,v));};
+ return srgbToOklch(cl(s.r),cl(s.g),cl(s.b));}
+function clipNearest(L,C,H){ /* grid+refine search for min OKLab distance in gamut, same H */
+ if(inGamut(L,C,H))return{L:L,C:C,H:H};
+ var best=null,bd=1e9;
+ for(var i=0;i<=40;i++){var l=i/40;var mc=maxChroma(l,H);var d=(l-L)*(l-L)+(mc-C)*(mc-C);
+  if(d<bd){bd=d;best={L:l,C:mc,H:H};}}
+ for(var step=0.02;step>1e-4;step/=2){var improved=true;
+  while(improved){improved=false;
+   [best.L-step,best.L+step].forEach(function(l){if(l<0||l>1)return;var mc=maxChroma(l,H);
+    var d=(l-L)*(l-L)+(mc-C)*(mc-C);if(d<bd-1e-12){bd=d;best={L:l,C:mc,H:H};improved=true;}});}}
+ return best;}
+function relativeLuminance(r,g,b){return 0.2126*srgbToLinear(r/255)+0.7152*srgbToLinear(g/255)+0.0722*srgbToLinear(b/255);}
+function contrastRatio(c1,c2){var y1=relativeLuminance(c1.r,c1.g,c1.b),y2=relativeLuminance(c2.r,c2.g,c2.b);
+ var hi=Math.max(y1,y2),lo=Math.min(y1,y2);return (hi+0.05)/(lo+0.05);}
+function oklchContrast(L,C,H,bg){var cl=clipChroma(L,C,H);var s=oklchToSrgb(cl.L,cl.C,cl.H);
+ var cl255=function(v){return Math.max(0,Math.min(255,v));};
+ return contrastRatio({r:cl255(s.r),g:cl255(s.g),b:cl255(s.b)},bg);}
+function solveLightnessForContrast(C,H,bg,target,preferDark){
+ /* scan then bisect on each side; return L whose clipped color hits target, or null */
+ var best=null;
+ for(var i=0;i<=200;i++){var L=i/200;var cr=oklchContrast(L,C,H,bg);
+  if(!best||Math.abs(cr-target)<Math.abs(best.cr-target))best={L:L,cr:cr};}
+ if(best.cr<target-0.02 && oklchContrast(0,C,H,bg)<target && oklchContrast(1,C,H,bg)<target)
+   return {L:best.L,cr:best.cr,achievable:false};
+ /* bisect between best and nearer extreme in chosen direction */
+ var dir=preferDark?-1:1, lo=best.L, hi=Math.max(0,Math.min(1,best.L+dir*0.5));
+ for(var k=0;k<40;k++){var mid=(lo+hi)/2;
+   if(oklchContrast(mid,C,H,bg)>=target)hi=mid;else lo=mid;}
+ var L2=(lo+hi)/2;return {L:L2,cr:oklchContrast(L2,C,H,bg),achievable:oklchContrast(L2,C,H,bg)>=target-0.02};}
+function hexToRgb(hex){var n=parseInt(hex.slice(1),16);return{r:(n>>16)&255,g:(n>>8)&255,b:n&255};}
+function rgbCss(L,C,H){var cl=clipChroma(L,C,H),s=oklchToSrgb(cl.L,cl.C,cl.H);
+ var f=function(v){return Math.round(Math.max(0,Math.min(255,v)));};
+ return "rgb("+f(s.r)+","+f(s.g)+","+f(s.b)+")";}
+var state={L:0.65,C:0.18,H:45,bg:"#101014",target:4.5};
+function $(id){return document.getElementById(id);}
+function drawPlane(){var cv=$("plane");if(!cv||!cv.getContext)return;var ctx=cv.getContext("2d");if(!ctx)return;
+ var W=cv.width,Hh=cv.height,cols=90,rows=54,cw=W/cols,ch=Hh/rows;
+ ctx.clearRect(0,0,W,Hh);
+ for(var y=0;y<rows;y++){var L=1-(y+0.5)/rows;var mc=maxChroma(L,state.H);
+  for(var x=0;x<cols;x++){var C=(x+0.5)/cols*0.37;
+   if(C<=mc){ctx.fillStyle=rgbCss(L,C,state.H);ctx.fillRect(x*cw,y*ch,cw+1,ch+1);}}}
+ ctx.strokeStyle="#fff";ctx.lineWidth=2;ctx.beginPath();
+ for(var y2=0;y2<=rows;y2++){var L2=1-y2/rows;var px=maxChroma(L2,state.H)/0.37*W,py=y2/rows*Hh;
+  if(y2===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);}ctx.stroke();
+ var cx=state.C/0.37*W,cy=(1-state.L)*Hh;
+ ctx.strokeStyle="#fff";ctx.beginPath();ctx.arc(cx,cy,9,0,7);ctx.stroke();
+ if(!inGamut(state.L,state.C,state.H)){ctx.beginPath();
+  ctx.moveTo(cx-7,cy-7);ctx.lineTo(cx+7,cy+7);ctx.moveTo(cx+7,cy-7);ctx.lineTo(cx-7,cy+7);ctx.stroke();}
+ ctx.fillStyle="#ccc";ctx.font="13px sans-serif";ctx.fillText("C →",W-42,Hh-8);ctx.fillText("L ↑",8,16);}
+function render(){
+ state.L=parseFloat($("L").value);state.C=parseFloat($("C").value);state.H=parseFloat($("H").value);
+ state.bg=$("bg").value;state.target=parseFloat($("target").value);
+ $("lv").textContent=state.L.toFixed(3);$("cv").textContent=state.C.toFixed(3);
+ $("hv").textContent=state.H.toFixed(1)+"°";$("tv").textContent=state.target.toFixed(1)+":1";
+ var gam=inGamut(state.L,state.C,state.H),mc=maxChroma(state.L,state.H);
+ var raw=oklchToSrgb(state.L,state.C,state.H);
+ $("info").innerHTML="oklch("+state.L.toFixed(3)+" "+state.C.toFixed(3)+" "+state.H.toFixed(1)+")\n"+
+  "未裁切 sRGB ≈ ("+raw.r.toFixed(1)+", "+raw.g.toFixed(1)+", "+raw.b.toFixed(1)+")\n"+
+  "此 L/H 最大彩度 Cmax = "+mc.toFixed(4)+"\n"+
+  (gam?'<span class="ok">✓ 在 sRGB 色域內</span>':'<span class="bad">✗ 超出 sRGB 色域（C 超出 '+(state.C-mc).toFixed(4)+'）</span>');
+ $("mainSw").style.background=rgbCss(state.L,state.C,state.H);
+ $("mainSw").textContent=gam?"原色（色域內）":"顯示為降彩度裁切後";
+ var a=clipChroma(state.L,state.C,state.H),b=clipClampRgb(state.L,state.C,state.H),c=clipNearest(state.L,state.C,state.H);
+ $("s1").style.background=rgbCss(a.L,a.C,a.H);$("s1").textContent="C="+a.C.toFixed(3);
+ $("s2").style.background=rgbCss(b.L,b.C,b.H);$("s2").textContent="L="+b.L.toFixed(2)+" H="+b.H.toFixed(0)+"°";
+ $("s3").style.background=rgbCss(c.L,c.C,c.H);$("s3").textContent="L="+c.L.toFixed(2)+" C="+c.C.toFixed(3);
+ var bg=hexToRgb(state.bg),cr=oklchContrast(state.L,state.C,state.H,bg);
+ $("contrast").innerHTML="對背景對比度（裁切後）= <b>"+cr.toFixed(2)+":1</b>  "+
+  (cr>=4.5?'<span class="ok">✓ WCAG AA 一般文字</span>':cr>=3?'<span class="ok">✓ AA 大字</span>':'<span class="bad">✗ 未達 AA</span>');
+ drawPlane();}
+["L","C","H","bg","target"].forEach(function(id){$(id).addEventListener("input",render);});
+$("solve").addEventListener("click",function(){var bg=hexToRgb(state.bg);
+ var dark=solveLightnessForContrast(state.C,state.H,bg,state.target,true);
+ var light=solveLightnessForContrast(state.C,state.H,bg,state.target,false);
+ var pick=Math.abs(dark.L-state.L)<Math.abs(light.L-state.L)?dark:light;
+ $("L").value=pick.L;render();
+ $("contrast").innerHTML+="\n反解結果 L="+pick.L.toFixed(3)+" → "+pick.cr.toFixed(2)+":1"+
+  (pick.achievable?"":"（此 C/H 下目標不可達，已給最接近值）");});
+$("preset").addEventListener("click",function(){$("L").value=0.75;$("C").value=0.25;$("H").value=195;render();});
+render();
+window.__app={srgbToOklch:srgbToOklch,oklchToSrgb:oklchToSrgb,oklchToLinearSrgb:oklchToLinearSrgb,
+ linearSrgbToOklab:linearSrgbToOklab,oklabToLinearSrgb:oklabToLinearSrgb,inGamut:inGamut,maxChroma:maxChroma,
+ clipChroma:clipChroma,clipClampRgb:clipClampRgb,clipNearest:clipNearest,relativeLuminance:relativeLuminance,
+ contrastRatio:contrastRatio,oklchContrast:oklchContrast,solveLightnessForContrast:solveLightnessForContrast,
+ srgbToLinear:srgbToLinear,linearToSrgb:linearToSrgb,state:state,render:render};
+</script></body></html>
